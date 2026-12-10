@@ -4,18 +4,18 @@
 
 ## 0. 一页事实
 
-| 项             | 值                                                                                                                                                |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 上游基线       | `Zoo-Code-Org/Zoo-Code` main `536e1f2`（2026-12-10 克隆）                                                                                         |
-| 个人 fork      | `https://github.com/kelsen-git/Zoo-Code`（remote 名 `origin`）                                                                                    |
-| 上游 remote 名 | `upstream`                                                                                                                                        |
-| 工作分支       | `feature/chat-user-anchor-nav`（功能 + 版本号都在这条分支上）                                                                                     |
-| 本地路径       | `D:\ai_code\pi-code\Zoo-Code`                                                                                                                     |
-| 功能提交       | `cbeb226` feat(chat): add user message anchor navigation                                                                                          |
-| 版本提交       | `6cb0890` chore: bump version to 3.100.1 for fork builds                                                                                          |
-| 本地基线分支   | `main` 跟踪 `upstream/main`，保持干净，不混功能                                                                                                   |
-| 正式版插件     | `zoocodeorganization.zoo-code-3.100.0` 未动；其数据按扩展 ID 存放于 `%APPDATA%\Code\User\globalStorage\zoocodeorganization.zoo-code\`，跨版本保留 |
-| 构建产物       | `pnpm vsix` → `bin\zoo-code-3.100.1.vsix`                                                                                                         |
+| 项             | 值                                                                                                                                                                                                                    |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 上游基线       | `Zoo-Code-Org/Zoo-Code` main `536e1f2`（2026-12-10 克隆）                                                                                                                                                             |
+| 个人 fork      | `https://github.com/kelsen-git/Zoo-Code`（remote 名 `origin`）                                                                                                                                                        |
+| 上游 remote 名 | `upstream`                                                                                                                                                                                                            |
+| 工作分支       | `feature/chat-user-anchor-nav`（功能 + 版本号都在这条分支上）                                                                                                                                                         |
+| 本地路径       | `D:\ai_code\pi-code\Zoo-Code`                                                                                                                                                                                         |
+| 功能提交       | `cbeb226` feat(chat): add user message anchor navigation                                                                                                                                                              |
+| 版本提交       | `6cb0890` chore: bump version to 3.100.1 for fork builds                                                                                                                                                              |
+| 本地基线分支   | `main` 跟踪 `upstream/main`，保持干净，不混功能                                                                                                                                                                       |
+| 正式版插件     | `zoocodeorganization.zoo-code-3.100.1`（fork 构建，2026-12-10 20:26 经用户批准后 `--force` 装成，替换了 3.100.0）；数据按扩展 ID 存放于 `%APPDATA%\Code\User\globalStorage\zoocodeorganization.zoo-code\`，跨版本保留 |
+| 构建产物       | `pnpm vsix` → `bin\zoo-code-3.100.1.vsix`                                                                                                                                                                             |
 
 ## 1. 需求与决策时间线（2026-12-10）
 
@@ -35,6 +35,18 @@
     - react-virtuoso 对未渲染行按默认高度估算，长跳累积误差 → 落点偏。两段式滚动是修这个的。
     - 依赖安装：阿里/npmmirror 源缺 `node-ipc@12.0.0` 报 ERR_PNPM_FETCH_404，需临时切官方 registry。
     - 仓库要求 node 22.23.4，本机 24.21.0 仅 WARN，不影响构建。
+    - 装 VSIX：PATH 里的 `code.cmd` 指向 **Cursor**（引擎版本检查拒装）；直接调 `Code.exe --install-extension` 无效、还会拉起 GUI 窗口——必须用官方包装器 `D:\Programs\Microsoft VS Code\bin\code.cmd`（内部设 `ELECTRON_RUN_AS_NODE=1` 显式跑 `cli.js`，裸 exe 没有这个环境变量就走普通启动）。同版本号重装必须加 `--force`，否则静默跳过（目录时间戳不变，dist 里还是旧代码，极易误判"装上了"）。
+    - `--prune-suppressions` 跑 eslint 会把 `src/eslint-suppressions.json` 整体重排成空格缩进（内容深度一致，纯格式）→ 跑完 `git checkout` 还原；要常跑就先一次性归一化该文件格式。
+    - TS 双引号字符串里 `\'` 是无用转义（eslint `no-useless-escape`）；要表达字面"反斜杠+引号"源码得写 `\\'`。
+    - src 全量测试有 6 个预存失败（rules symlink ×5、abort-signal `isTimeoutAbort` ×1）：干净树（`git stash` 后）同样失败 = Windows symlink 权限/时序问题，与 fork 改动无关。判回归先做 stash 对照，别当自己的锅。
+    - webview 全量偶发 5 个失败（i18n locale 加载 ×4、ContextMenu ×1）= 并发 flaky：单跑过、复跑全量过。不当回归处理。
+    - shell-quote 1.12.0 结构 = regex chunker 先切块（匹配不上的孤立引号字节直接丢弃）+ 逐块 scanner（`esc` 标志只在引号外置位；单引号内反斜杠天然字面、双引号内只对 `"`、`\\`、`\$` 消去）。这是"均匀掩码"与"quote-aware 掩码"都结构安全（不移动引号边界、不移动抛错边界）的依据，也是 39 用例 parity 实证的基础。
+7. 反斜杠吞噬修复（同日 12-10 晚，用户截图报障）："管理命令权限"列表里 Windows 路径反斜杠全丢（`D:wamp64binphp...`），顶部原始命令框却完整。根因 = `src/shared/parse-command.ts` 从 shell-quote tokens 重建子命令，shell-quote 按 POSIX 转义语义把引号外 `\X` 对消成 `X`。修复（fork 本地补丁，4 文件，上游文件 ⇒ 合并冲突热点）：
+    - `src/shared/parse-command.ts`：tokenize 前把 `\X` 对掩成 `V` 占位符（quote-aware 走查：引号外与双引号内掩码、单引号内原样透传，镜像 shell-quote 的引号配对），tokenize 后走既有 `expandPlaceholders`/`outcome.variables` 还原（`V` 是既有占位符名，词循环只把 `S` 当段边界）。
+    - `webview-ui/src/utils/command-parser.ts`：本地均匀掩码（哨兵 `\u0000B<id>\u0000`）+ 无正则还原循环（正则字面量会撞 `no-control-regex`）。
+    - 验证：shared spec 444/444（25 个上游 pin 期望改逐字反斜杠，段数/算符切分/错误分类全部不变；`<newline>` 行连接现按字面展示，verbatim 口径）、webview 35/35（+2 条 Windows 路径/UNC 回归）、两包 eslint 0 错、check-types 过。
+    - 决策：webview 侧保留简单均匀掩码（parity 实证无结构差异；罕见 `\'`-in-单引号 情形仅残留一个多余 `'` 字符，白名单存取走同一函数自洽）。shared 侧必须 quote-aware（安全关键路径，保守镜像）。
+8. 装正式版 VSIX（同日 20:26，用户拍板"装上吧"）：`bin\code.cmd --install-extension <vsix> --force`，验证 = 目录时间戳刷新 + dist 内 grep 到 `maskBackslashEscapes` + `~/.vscode/extensions/extensions.json` 同步更新。
 
 ## 2. 改动文件清单
 
@@ -46,6 +58,10 @@
 | `webview-ui/src/i18n/locales/en/chat.json`、`zh-CN/chat.json` | 新 key `chat:userMessageNav`                                           |
 | `.changeset/user-message-anchor-nav.md`                       | 上游发布流程用；自维护模式下不生效，留着无害                           |
 | `src/package.json`                                            | 版本 3.100.1（独立 commit，解冲突时单独处理）                          |
+| `src/shared/parse-command.ts`                                 | 反斜杠修复：掩码/还原转义对。**上游文件，合并冲突热点**                |
+| `src/shared/__tests__/parse-command.spec.ts`                  | 25 个上游 pin 期望改逐字反斜杠 + Windows 路径回归。上游文件，冲突热点  |
+| `webview-ui/src/utils/command-parser.ts`                      | 反斜杠修复：均匀掩码 + 无正则还原。**上游文件，合并冲突热点**          |
+| `webview-ui/src/utils/__tests__/command-parser.spec.ts`       | +2 条 Windows 路径/UNC 反斜杠保留回归                                  |
 
 ## 3. 操作方式（常用命令）
 
@@ -55,8 +71,9 @@
   `& "D:\Programs\Microsoft VS Code\Code.exe" --extensionDevelopmentPath="D:\ai_code\pi-code\Zoo-Code\src" --disable-extensions`
   改完 webview 代码后在开发窗口 `Ctrl+Shift+P` → Reload Window 才生效。
 - 打包 VSIX：`pnpm vsix`（约 40s，含 bundle 全链路）→ `bin\zoo-code-3.100.1.vsix`。
-- 安装 VSIX 到 VS Code（会替换正式版插件，**操作前先确认**）：
-  `& "D:\Programs\Microsoft VS Code\bin\code.cmd" --install-extension "D:\ai_code\pi-code\Zoo-Code\bin\zoo-code-3.100.1.vsix"`
+- **版本号纪律（用户拍板 2026-12-10）：每次内容变化（修复/功能）必须先 bump `src/package.json` 的 `version`（3.100.x 递增）再打包，不复用同版本号发新构建。** 同版本号会导致 `--install-extension` 静默跳过（得靠 `--force` 硬装，易误判装上了），且装的版本号无法区分内容批次。
+- 安装 VSIX 到 VS Code（会替换正式版插件，**操作前先确认**；同版本号重装必须加 `--force`，否则静默跳过）：
+  `& "D:\Programs\Microsoft VS Code\bin\code.cmd" --install-extension "D:\ai_code\pi-code\Zoo-Code\bin\zoo-code-3.100.1.vsix" --force`
 - 类型检查：`pnpm --dir webview-ui check-types`；全量：`pnpm check-types`（push 时 pre-push 钩子会自动跑）。
 - lint：`pnpm --dir webview-ui lint`；死代码：`pnpm knip` 与 `pnpm knip:production`。
 - 提交：husky 的 pre-commit 钩子会对暂存文件自动跑 eslint + prettier，属正常输出。
@@ -80,7 +97,7 @@
 
 ## 5. 遗留与可选事项
 
-- 正式版安装 VSIX：待定。装之前确认开发窗口已测稳；安装会替换官方 3.100.0，任务历史不丢（globalStorage 按扩展 ID 存放）。
+- 正式版 VSIX：已装（2026-12-10 20:26，反斜杠修复后的 3.100.1 fork 构建，`--force` 强装）。回滚路径变为：重装官方 3.100.0 VSIX（任务历史不丢，globalStorage 按扩展 ID 存放）。
 - 全局 git 配置 `http.sslverify false`（`C:\Users\yuyue\.gitconfig`）：push 时 GCM 报 TLS 警告。若非公司代理故意关闭，建议 `git config --global --unset http.sslverify` 恢复校验。待拍板。
 - 铺上游 PR 的草稿在仓库外：`D:\ai_code\pi-code\upstream-issue.md`、`upstream-pr.md`（STE 英文）。哪天想走上游直接取用。
 - 若未来 `ChatView.tsx` 合并冲突变频繁：把接线抽成独立 hook 文件（如 `useUserAnchorNav.ts`），ChatView 缩到约 15 行 diff，冲突面更小。重构需重新冒烟。
