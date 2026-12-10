@@ -61,6 +61,7 @@ import VersionIndicator from "../common/VersionIndicator"
 import HistoryPreview from "../history/HistoryPreview"
 import Announcement from "./Announcement"
 import ChatRow from "./ChatRow"
+import ChatUserAnchorNav from "./ChatUserAnchorNav"
 import WarningRow from "./WarningRow"
 import { ChatTextArea } from "./ChatTextArea"
 import TaskHeader from "./TaskHeader"
@@ -1435,6 +1436,80 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		hasTask: !!task,
 	})
 
+	// Anchors: one entry per user-sent message (initial task prompt or follow-up),
+	// powering the left-side dot navigation for jumping between conversation turns.
+	const userAnchors = useMemo(() => {
+		const result: { index: number; ts: number; text: string }[] = []
+		for (let index = 0; index < groupedMessages.length; index++) {
+			const message = groupedMessages[index]
+			if (message.type !== "say") continue
+			if (message.say !== "task" && message.say !== "user_feedback" && message.say !== "user_feedback_diff")
+				continue
+			const text = (message.text ?? "").trim()
+			if (!text) continue
+			result.push({ index, ts: message.ts, text: text.replace(/\s+/g, " ") })
+		}
+		return result
+	}, [groupedMessages])
+
+	const [activeAnchor, setActiveAnchor] = useState(0)
+	// Guards against stale delayed scroll passes when the user clicks faster
+	// than the two-pass jump animation.
+	const jumpTokenRef = useRef(0)
+	// The render buffer puts startIndex above the viewport top right after an
+	// align:"start" jump. Hold the highlight until the target row reaches the
+	// rendered range, so the clicked anchor stays active.
+	const anchorHoldRef = useRef<{ rowIndex: number; until: number } | null>(null)
+
+	useEffect(() => {
+		setActiveAnchor(0)
+	}, [task?.ts])
+
+	useEffect(() => {
+		setActiveAnchor((prev) => Math.min(prev, Math.max(0, userAnchors.length - 1)))
+	}, [userAnchors])
+
+	// Track which user anchor sits at the top of the viewport so the dot
+	// navigation highlights the message the user is currently reading.
+	const handleRangeChanged = useCallback(
+		({ startIndex }: { startIndex: number; endIndex: number }) => {
+			if (userAnchors.length === 0) return
+			const hold = anchorHoldRef.current
+			if (hold) {
+				if (Date.now() > hold.until) anchorHoldRef.current = null
+				else if (startIndex < hold.rowIndex) return
+				else anchorHoldRef.current = null
+			}
+			let cursor = 0
+			for (let i = 0; i < userAnchors.length; i++) {
+				if (userAnchors[i].index <= startIndex) cursor = i
+				else break
+			}
+			setActiveAnchor((prev) => (prev === cursor ? prev : cursor))
+		},
+		[userAnchors],
+	)
+
+	const handleJumpToAnchor = useCallback(
+		(anchorIndex: number) => {
+			const anchor = userAnchors[anchorIndex]
+			if (!anchor) return
+			setActiveAnchor(anchorIndex)
+			enterUserBrowsingHistory("anchor-jump")
+			// Two-pass jump: an instant pass first mounts the target region so its
+			// rows get measured, then a smooth re-assert 250ms later corrects any
+			// drift from react-virtuoso's height estimation on long jumps.
+			const token = ++jumpTokenRef.current
+			anchorHoldRef.current = { rowIndex: anchor.index, until: Date.now() + 2500 }
+			virtuosoRef.current?.scrollToIndex({ index: anchor.index, align: "start" })
+			window.setTimeout(() => {
+				if (jumpTokenRef.current !== token) return
+				virtuosoRef.current?.scrollToIndex({ index: anchor.index, align: "start", behavior: "smooth" })
+			}, 250)
+		},
+		[userAnchors, enterUserBrowsingHistory],
+	)
+
 	// Expanding a row indicates the user is browsing; disable sticky follow.
 	// Placed after the hook call so enterUserBrowsingHistory is defined.
 	useEffect(() => {
@@ -1687,9 +1762,17 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				} else {
 					switchToNextMode()
 				}
+				return
+			}
+			// Alt+Up / Alt+Down: jump between user-message anchors.
+			if (event.altKey && (event.key === "ArrowUp" || event.key === "ArrowDown") && userAnchors.length > 0) {
+				event.preventDefault()
+				const delta = event.key === "ArrowUp" ? -1 : 1
+				const next = Math.min(Math.max(activeAnchor + delta, 0), userAnchors.length - 1)
+				handleJumpToAnchor(next)
 			}
 		},
-		[switchToNextMode, switchToPreviousMode],
+		[switchToNextMode, switchToPreviousMode, activeAnchor, userAnchors.length, handleJumpToAnchor],
 	)
 
 	useEffect(() => {
@@ -1803,7 +1886,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 
 			{task && (
 				<>
-					<div className="grow flex" ref={scrollContainerRef}>
+					<div className="grow flex relative" ref={scrollContainerRef}>
 						<Virtuoso
 							ref={virtuosoRef}
 							key={task.ts}
@@ -1816,6 +1899,12 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 							followOutput={followOutputCallback}
 							atBottomStateChange={atBottomStateChangeCallback}
 							atBottomThreshold={10}
+							rangeChanged={handleRangeChanged}
+						/>
+						<ChatUserAnchorNav
+							anchors={userAnchors}
+							activeAnchor={activeAnchor}
+							onJump={handleJumpToAnchor}
 						/>
 					</div>
 					<FileChangesPanel clineMessages={messages} taskId={currentTaskId} />
