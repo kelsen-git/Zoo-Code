@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 
 import { useAppTranslation } from "@src/i18n/TranslationContext"
 import { cn } from "@src/lib/utils"
@@ -19,9 +19,10 @@ interface ChatUserAnchorNavProps {
 	onJump: (anchorIndex: number) => void
 }
 
-// The dot column shows at most this many dots; longer conversations are
-// reachable through the hover panel and the Alt+Up/Down shortcuts.
-const MAX_VISIBLE_DOTS = 10
+// The dot column has a fixed number of slots. Short conversations map dots
+// one-to-one to user messages. Longer conversations map dots to proportional
+// positions in the message chain, so the column never slides while navigating.
+const DOT_SLOTS = 10
 
 const ChatUserAnchorNav = ({ anchors, activeAnchor, onJump }: ChatUserAnchorNavProps) => {
 	const { t } = useAppTranslation()
@@ -61,22 +62,18 @@ const ChatUserAnchorNav = ({ anchors, activeAnchor, onJump }: ChatUserAnchorNavP
 		}
 	}, [open, activeAnchor])
 
-	// Dot column: at most MAX_VISIBLE_DOTS dots. When there are more messages,
-	// show a window centered on the current position.
-	const dotWindow = useMemo(() => {
-		if (anchors.length <= MAX_VISIBLE_DOTS) {
-			return anchors.map((_, anchorIndex) => anchorIndex)
-		}
-		const start = Math.max(
-			0,
-			Math.min(activeAnchor - Math.floor(MAX_VISIBLE_DOTS / 2), anchors.length - MAX_VISIBLE_DOTS),
-		)
-		return Array.from({ length: MAX_VISIBLE_DOTS }, (_, offset) => start + offset)
-	}, [anchors, activeAnchor])
-
 	if (anchors.length === 0) {
 		return null
 	}
+
+	// Fixed dot slots. Short conversations: dots are messages one-to-one.
+	// Long conversations: dots are proportional positions, so the column stays
+	// still while the active dot moves by rounding the position percentage.
+	const proportional = anchors.length > DOT_SLOTS
+	const lastSlot = DOT_SLOTS - 1
+	const activeDot = proportional ? Math.round((activeAnchor / (anchors.length - 1)) * lastSlot) : activeAnchor
+	const dotToAnchor = (dot: number) => (proportional ? Math.round((dot / lastSlot) * (anchors.length - 1)) : dot)
+	const dotCount = Math.min(anchors.length, DOT_SLOTS)
 
 	const label = t("chat:userMessageNav")
 
@@ -90,12 +87,13 @@ const ChatUserAnchorNav = ({ anchors, activeAnchor, onJump }: ChatUserAnchorNavP
 			aria-label={label}
 			data-testid="chat-user-anchor-nav">
 			<div className="flex flex-col items-center gap-1.5 px-1 py-2">
-				{dotWindow.map((anchorIndex) => {
+				{Array.from({ length: dotCount }, (_, dot) => {
+					const anchorIndex = dotToAnchor(dot)
 					const anchor = anchors[anchorIndex]
-					const isActive = anchorIndex === activeAnchor
+					const isActive = dot === activeDot
 					return (
 						<button
-							key={anchor.ts}
+							key={dot}
 							type="button"
 							title={anchor.text}
 							aria-label={anchor.text}
