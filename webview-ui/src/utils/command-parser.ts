@@ -45,8 +45,9 @@ function extractPatternsFromSingleCommand(command: string, patterns: Set<string>
 	}
 
 	try {
-		const parsed = parse(command)
-		const tokens = parsed.filter((t): t is string => typeof t === "string")
+		const { masked, unmask } = maskBackslashEscapes(command)
+		const parsed = parse(masked)
+		const tokens = parsed.filter((t): t is string => typeof t === "string").map(unmask)
 		extractFromTokens(tokens, patterns)
 	} catch (error) {
 		console.warn("Failed to parse command:", error)
@@ -54,6 +55,45 @@ function extractPatternsFromSingleCommand(command: string, patterns: Set<string>
 		const firstWord = command.trim().split(/\s+/)[0]
 		if (firstWord) patterns.add(firstWord)
 	}
+}
+
+/**
+ * Mask every literal backslash escape pair before handing text to shell-quote.
+ * shell-quote applies POSIX escape semantics and strips `\` from words, which
+ * mangles Windows paths (`D:\dir\file` becomes `D:dirfile`) in the extracted
+ * patterns. Word tokenization needs no escape semantics, so each pair becomes
+ * an opaque sentinel word restored verbatim after parsing. An escaped
+ * metacharacter such as `\&` stays inside one word and cannot split it.
+ */
+function maskBackslashEscapes(command: string): { masked: string; unmask: (token: string) => string } {
+	const pairs: string[] = []
+	const masked = command.replace(/\\[\s\S]?/g, (pair) => {
+		pairs.push(pair)
+		return `\u0000B${pairs.length - 1}\u0000`
+	})
+	// Regex-free restore: the sentinel is `\u0000B<id>\u0000`, so the id starts
+	// two chars after the opening NUL. A regex literal would trip no-control-regex.
+	const unmask = (token: string): string => {
+		if (!token.includes("\u0000")) {
+			return token
+		}
+		let restored = ""
+		for (let i = 0; i < token.length; i++) {
+			if (token[i] !== "\u0000") {
+				restored += token[i]
+				continue
+			}
+			const end = token.indexOf("\u0000", i + 1)
+			if (end === -1) {
+				restored += token[i]
+				continue
+			}
+			restored += pairs[Number(token.slice(i + 2, end))] ?? ""
+			i = end
+		}
+		return restored
+	}
+	return { masked, unmask }
 }
 
 function extractFromTokens(tokens: string[], patterns: Set<string>): void {

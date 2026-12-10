@@ -41,6 +41,18 @@ describe("extractPatternsFromCommand", () => {
 		expect(patterns).toEqual(["cd", "cd src", "npm", "npm install"])
 	})
 
+	it("preserves Windows path backslashes in extracted patterns", () => {
+		// Regression: shell-quote's POSIX escape stripping ate every `\` from
+		// Windows paths, so the allowlist showed `D:wamp64binphp...`.
+		const patterns = extractPatternsFromCommand("D:\\wamp64\\bin\\php\\php7.4.26\\php.exe -v")
+		expect(patterns).toContain("D:\\wamp64\\bin\\php\\php7.4.26\\php.exe")
+	})
+
+	it("preserves escaped backslashes in UNC-style commands", () => {
+		const patterns = extractPatternsFromCommand("\\\\myhost\\share\\tool.exe --run")
+		expect(patterns).toContain("\\\\myhost\\share\\tool.exe")
+	})
+
 	it("should skip numeric commands", () => {
 		const patterns = extractPatternsFromCommand("0 total")
 		expect(patterns).toEqual([])
