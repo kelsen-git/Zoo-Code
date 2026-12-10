@@ -3035,6 +3035,57 @@ export function parseCommand(command: string): ParseResult {
 }
 
 /**
+ * Mask every backslash escape pair the tokenizer would unescape so the
+ * reconstruction keeps them verbatim. shell-quote applies POSIX escape
+ * semantics to the text it parses: outside quotes `\w` yields `w`, and a
+ * Windows path like `D:\dir\file` loses every separator once sub-commands
+ * are reconstructed from tokens, so the approval UI lists mangled commands.
+ * Word splitting and operator detection need no escape semantics, so each
+ * masked pair becomes a verbatim `V` placeholder the word loop carries
+ * through and `expandPlaceholders` restores. An escaped metacharacter such as
+ * `\&` stays inside one opaque word and cannot split a segment, exactly as
+ * the escape it stands for prevents.
+ *
+ * The walk mirrors shell-quote's own quote pairing so masking never shifts a
+ * region boundary: outside quotes a backslash escapes any next character (so
+ * `\'` cannot open a region, same as the escape); inside a double-quoted
+ * region every backslash pair is masked (the tokenizer unescapes `$`, backtick,
+ * quote, backslash, and newline there and keeps the rest literal, and a marker
+ * is opaque to all of them, so parity is unchanged); inside a single-quoted
+ * region a backslash is already literal to the tokenizer, so bytes pass
+ * through untouched and masking there would eat a closing quote.
+ */
+function maskBackslashEscapes(line: string, outcome: ScanOutcome): string {
+	if (!line.includes("\\")) {
+		return line
+	}
+	const maskPair = (at: number): string => {
+		const pair = line.slice(at, at + 2)
+		const id = outcome.variables.push(pair) - 1
+		return `${NUL}V${id}${NUL}`
+	}
+	let out = ""
+	let quote: "'" | '"' | null = null
+	for (let i = 0; i < line.length; i++) {
+		const char = line[i]
+		if (char === "\\" && quote !== "'") {
+			out += maskPair(i)
+			i++
+			continue
+		}
+		if (quote === null) {
+			if (char === "'" || char === '"') {
+				quote = char
+			}
+		} else if (quote === char) {
+			quote = null
+		}
+		out += char
+	}
+	return out
+}
+
+/**
  * Tokenize one masked host line into segments.
  *
  * A chain operator flushes the current segment. A substitution placeholder
@@ -3057,7 +3108,7 @@ export function parseCommand(command: string): ParseResult {
 function parseLine(line: string, outcome: ScanOutcome, depth: number, fromPayload: boolean): string[] {
 	let tokens: ShellToken[]
 	try {
-		tokens = parse(line) as ShellToken[]
+		tokens = parse(maskBackslashEscapes(line, outcome)) as ShellToken[]
 	} catch {
 		// The masked host text carries no active shell syntax, so a tokenizer
 		// rejection means the decomposition cannot account for this line.

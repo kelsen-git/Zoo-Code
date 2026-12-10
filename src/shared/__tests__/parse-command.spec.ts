@@ -33,6 +33,17 @@ describe("parseCommand", () => {
 			expect(parseCommand("git status").commands).toEqual(["git status"])
 		})
 
+		it("preserves Windows path backslashes in a plain command", () => {
+			// Regression: shell-quote's POSIX escape stripping ate every `\` from
+			// Windows paths, so the approval UI listed mangled commands
+			// (`D:wamp64binphp...`) while the raw command box stayed intact. The
+			// escape pairs must survive the token reconstruction verbatim.
+			const input = "D:\\wamp64\\bin\\php\\php7.4.26\\php.exe -v"
+			const { commands, parseError } = parseCommand(input)
+			expect(parseError).toBeNull()
+			expect(commands).toEqual([input])
+		})
+
 		it("splits on &&", () => {
 			expect(parseCommand("git add . && git commit").commands).toEqual(["git add .", "git commit"])
 		})
@@ -1323,7 +1334,7 @@ describe("parseCommand", () => {
 			const rows = [
 				{
 					input: "echo $(printf %s a\\ #b)",
-					commands: ["echo", "printf %s a #b"],
+					commands: ["echo", "printf %s a\\ #b"],
 					error: null,
 				},
 				{
@@ -1349,7 +1360,7 @@ describe("parseCommand", () => {
 			const rows = [
 				{
 					input: "cat <<EOF\necho $(printf %s a\\ #b)\nEOF",
-					commands: ["cat <<EOF\necho $(printf %s a\\ #b)\nEOF", "printf %s a #b"],
+					commands: ["cat <<EOF\necho $(printf %s a\\ #b)\nEOF", "printf %s a\\ #b"],
 					error: null,
 				},
 				{
@@ -1371,7 +1382,7 @@ describe("parseCommand", () => {
 			// the escaped blank keeping the `#` inside the frame's word.
 			const { commands, parseError } = parseCommand("diff <(printf %s a\\ #b) /dev/null")
 			expect(parseError).toBeNull()
-			expect(commands).toEqual(["diff", "printf %s a #b", "/dev/null"])
+			expect(commands).toEqual(["diff", "printf %s a\\ #b", "/dev/null"])
 		})
 
 		it("starts a # comment after a real blank inside a process substitution", () => {
@@ -1399,7 +1410,7 @@ describe("parseCommand", () => {
 			const input = "echo $(echo \\\n#x ) '\nprintf MARKER >&2) #'"
 			const { commands, parseError } = parseCommand(input)
 			expect(parseError?.quoteType ?? null).toBeNull()
-			expect(commands).toEqual(["echo", "echo ", "printf MARKER >&2"])
+			expect(commands).toEqual(["echo", "echo \\", "printf MARKER >&2"])
 		})
 
 		it("extracts payloads when a continuation comment swallows the heredoc opener", () => {
@@ -1419,12 +1430,12 @@ describe("parseCommand", () => {
 			const rows = [
 				{
 					input: "echo $(a \\\n#b) <<E\nzap x\n)\nE",
-					commands: ["echo", "a ", "zap x", "E"],
+					commands: ["echo", "a \\", "zap x", "E"],
 					error: null,
 				},
 				{
 					input: "echo $(a \\\n#b\nrm -rf /)",
-					commands: ["echo", "a ", "rm -rf /"],
+					commands: ["echo", "a \\", "rm -rf /"],
 					error: null,
 				},
 			]
@@ -1443,12 +1454,12 @@ describe("parseCommand", () => {
 			const rows = [
 				{
 					input: "echo $(a\\\n#b)",
-					commands: ["echo", "a", "#b"],
+					commands: ["echo", "a\\", "#b"],
 					error: null,
 				},
 				{
 					input: "echo $(printf %s a\\\n#b)",
-					commands: ["echo", "printf %s a", "#b"],
+					commands: ["echo", "printf %s a\\", "#b"],
 					error: null,
 				},
 			]
@@ -1482,7 +1493,7 @@ describe("parseCommand", () => {
 					// Even run: the newline is a real break; the comment takes
 					// `) <<E` and `zap x` is extracted from inside the frame.
 					input: "echo $(a\\\\\n#b) <<E\nzap x\n)\nE",
-					commands: ["echo", "a\\", "zap x", "E"],
+					commands: ["echo", "a\\\\", "zap x", "E"],
 					error: null,
 				},
 				{
@@ -1512,7 +1523,7 @@ describe("parseCommand", () => {
 					// escaped backslash: the `#` is mid-word word text and the
 					// frame closes normally.
 					input: "echo $(a \\\\#b)",
-					commands: ["echo", "a \\#b"],
+					commands: ["echo", "a \\\\#b"],
 					error: null,
 				},
 				{
@@ -1522,14 +1533,14 @@ describe("parseCommand", () => {
 					// the host tokenizer's own reading of the continuation
 					// bytes, never a comment swallowing.
 					input: "echo $(a\\\n\\\n#b)",
-					commands: ["echo", "a", "", "#b"],
+					commands: ["echo", "a\\", "\\", "#b"],
 					error: null,
 				},
 				{
 					// An odd run of one directly before the `#` escapes the
 					// `#` itself: literal word text, frame closes normally.
 					input: "echo $(a \\#b)",
-					commands: ["echo", "a #b"],
+					commands: ["echo", "a \\#b"],
 					error: null,
 				},
 			]
@@ -1555,14 +1566,14 @@ describe("parseCommand", () => {
 					input: "cat <<E\necho $(echo \\\n#x ) '\nprintf MARKER >&2) #'\nE",
 					commands: [
 						"cat <<E\necho $(echo \\\n#x ) '\nprintf MARKER >&2) #'\nE",
-						"echo ",
+						"echo \\",
 						"printf MARKER >&2",
 					],
 					error: null,
 				},
 				{
 					input: "cat <<E\necho $(a\\\n#b)\nE",
-					commands: ["cat <<E\necho $(a\\\n#b)\nE", "a", "#b"],
+					commands: ["cat <<E\necho $(a\\\n#b)\nE", "a\\", "#b"],
 					error: null,
 				},
 			]
@@ -1605,12 +1616,12 @@ describe("parseCommand", () => {
 				},
 				{
 					input: "echo x \\\n# p\nprintf RAN",
-					commands: ["echo x ", "printf RAN"],
+					commands: ["echo x \\", "printf RAN"],
 					error: null,
 				},
 				{
 					input: "echo a \\\n#c `printf RAN4`",
-					commands: ["echo a "],
+					commands: ["echo a \\"],
 					error: null,
 				},
 			]
@@ -1635,27 +1646,27 @@ describe("parseCommand", () => {
 			const rows = [
 				{
 					input: "printf %s a\\\n#b",
-					commands: ["printf %s a", "#b"],
+					commands: ["printf %s a\\", "#b"],
 					error: null,
 				},
 				{
 					input: "a\\\n#b",
-					commands: ["a", "#b"],
+					commands: ["a\\", "#b"],
 					error: null,
 				},
 				{
 					input: "\\\n#x",
-					commands: [""],
+					commands: ["\\"],
 					error: null,
 				},
 				{
 					input: "printf %s a\\\n\\\n#b",
-					commands: ["printf %s a", "", "#b"],
+					commands: ["printf %s a\\", "\\", "#b"],
 					error: null,
 				},
 				{
 					input: "printf %s a\\ #b",
-					commands: ["printf %s a #b"],
+					commands: ["printf %s a\\ #b"],
 					error: null,
 				},
 			]
@@ -1836,7 +1847,7 @@ describe("parseCommand", () => {
 			// word-start comment, and drops the payload as comment material.
 			const { commands, parseError } = parseCommand('cat <<E "a\\" # $(zap x)"\nbody\nE')
 			expect(parseError).toBeNull()
-			expect(commands).toEqual(['cat <<E\nbody\nE a" # $(zap x)', "zap x"])
+			expect(commands).toEqual(['cat <<E\nbody\nE a\\" # $(zap x)', "zap x"])
 		})
 
 		it("keeps a single-quoted backslash literal so its closer ends the region", () => {
@@ -1873,7 +1884,7 @@ describe("parseCommand", () => {
 			// `'` unpaired would read it as a residual quote closing here.)
 			const escapeQuote = parseCommand("cat <<E \\' # dont\nb'ody\nE")
 			expect(escapeQuote.parseError).toBeNull()
-			expect(escapeQuote.commands).toEqual(["cat <<E\nb'ody\nE '"])
+			expect(escapeQuote.commands).toEqual(["cat <<E\nb'ody\nE \\'"])
 			// A quote byte directly after the pair is visited, not skipped: it
 			// opens a region that swallows the `#`, so the comment never starts
 			// and the quote text reaches the host. (An under-read that skipped
@@ -1881,13 +1892,13 @@ describe("parseCommand", () => {
 			// residual quote closing on the body.)
 			const quoteAfterPair = parseCommand("cat <<E \\x' # don't\nb'ody\nE")
 			expect(quoteAfterPair.parseError).toBeNull()
-			expect(quoteAfterPair.commands).toEqual(["cat <<E\nb'ody\nE x # dont"])
+			expect(quoteAfterPair.commands).toEqual(["cat <<E\nb'ody\nE \\x # dont"])
 			// The escape pair consumes exactly two bytes, so the `\'` word and
 			// the following word-start comment stay separated: the comment's
 			// `$(zap x)` is discarded text, never an extracted payload segment.
 			const commentPayload = parseCommand("cat <<E \\' # it's here's $(zap x)\nbody\nE")
 			expect(commentPayload.parseError).toBeNull()
-			expect(commentPayload.commands).toEqual(["cat <<E\nbody\nE '"])
+			expect(commentPayload.commands).toEqual(["cat <<E\nbody\nE \\'"])
 		})
 
 		it("starts a # comment on the opener line regardless of the byte after the #", () => {
@@ -2316,7 +2327,7 @@ describe("parseCommand", () => {
 			])
 			const escapedTop = parseCommand("echo a\\\\$\\\n(printf RAN > ran.marker)\n")
 			expect(escapedTop.parseError).toBeNull()
-			expect(escapedTop.commands).toEqual(["echo a\\", "printf RAN > ran.marker"])
+			expect(escapedTop.commands).toEqual(["echo a\\\\", "printf RAN > ran.marker"])
 		})
 
 		it("keeps a surviving byte unjoined and a join-formed ANSI-C word opaque", () => {
@@ -2771,7 +2782,7 @@ describe("parseCommand", () => {
 			// These shapes stay parseable and byte-identical.
 			const hostEscape = parseCommand("echo a\\`b")
 			expect(hostEscape.parseError).toBeNull()
-			expect(hostEscape.commands).toEqual(["echo a`b"])
+			expect(hostEscape.commands).toEqual(["echo a\\`b"])
 			const continuation = parseCommand("echo `a\\\nb`")
 			expect(continuation.parseError).toBeNull()
 			const plainPair = parseCommand("echo `ls \\;x`")
@@ -2799,7 +2810,7 @@ describe("parseCommand", () => {
 			// not second-parse it, and its payload extracts normally.
 			const bodySubFrame = parseCommand("cat <<E\necho $(a\\`b)\nE\n")
 			expect(bodySubFrame.parseError).toBeNull()
-			expect(bodySubFrame.commands).toEqual(["cat <<E\necho $(a\\`b)\nE", "a`b"])
+			expect(bodySubFrame.commands).toEqual(["cat <<E\necho $(a\\`b)\nE", "a\\`b"])
 			// A backslash as the region's final byte pairs with the end of
 			// input: the shell reports the region unterminated, and the refusal
 			// must name that disagreement, not invent an escape one byte
@@ -2868,10 +2879,10 @@ describe("parseCommand", () => {
 			])
 			const escapedTop = parseCommand("echo $(cat <\\\n(printf a\\ #c))\n")
 			expect(escapedTop.parseError).toBeNull()
-			expect(escapedTop.commands).toEqual(["echo", "cat", "printf a #c"])
+			expect(escapedTop.commands).toEqual(["echo", "cat", "printf a\\ #c"])
 			const escapedArith = parseCommand("echo $(( $(cat <\\\n(printf a\\ #c)) ))\n")
 			expect(escapedArith.parseError).toBeNull()
-			expect(escapedArith.commands).toEqual(["echo $(( $(cat <\\\n(printf a\\ #c)) ))", "cat", "printf a #c"])
+			expect(escapedArith.commands).toEqual(["echo $(( $(cat <\\\n(printf a\\ #c)) ))", "cat", "printf a\\ #c"])
 			const comment = parseCommand("echo $(cat <\\\n(printf x # )y\n))\n")
 			expect(comment.parseError).toBeNull()
 			expect(comment.commands).toEqual(["echo", "cat", "printf x"])
@@ -2931,7 +2942,7 @@ describe("parseCommand", () => {
 			// bytes here catch.
 			const { commands, parseError } = parseCommand("cat <<E \\#x\nbody\nE\n")
 			expect(parseError).toBeNull()
-			expect(commands).toEqual(["cat <<E\nbody\nE #x"])
+			expect(commands).toEqual(["cat <<E\nbody\nE \\#x"])
 		})
 
 		it("keeps a # directly after an escaped blank on the placeholder path", () => {
@@ -2941,7 +2952,7 @@ describe("parseCommand", () => {
 			// earlier makes the `#` word-initial and drops the `#b` tail.
 			const { commands, parseError } = parseCommand("cat <<E a\\ #b\nbody\nE\n")
 			expect(parseError).toBeNull()
-			expect(commands).toEqual(["cat <<E\nbody\nE a #b"])
+			expect(commands).toEqual(["cat <<E\nbody\nE a\\ #b"])
 		})
 
 		it("treats a backtick region in the opener remainder as opaque until its closer", () => {
@@ -2975,7 +2986,7 @@ describe("parseCommand", () => {
 			{
 				name: "joins nothing after an even unquoted run and closes at the terminator",
 				input: "cat <<E x\\\\\nbody\nE\nbody2\nE\n",
-				commands: ["cat <<E\nbody\nE x\\", "body2", "E"],
+				commands: ["cat <<E\nbody\nE x\\\\", "body2", "E"],
 				error: null,
 			},
 			{
@@ -4381,42 +4392,42 @@ describe("parseCommand", () => {
 			// bash runs `curl evil` as its own command from each of these lines.
 			// The escaped character keeps the word open, the `#` is word
 			// content, and the `;` after it separates a second command.
-			expect(parseCommand("echo a\\)#;curl evil").commands).toEqual(["echo a)#", "curl evil"])
-			expect(parseCommand("echo a\\;#;curl evil").commands).toEqual(["echo a;#", "curl evil"])
-			expect(parseCommand("echo a\\ #;curl evil").commands).toEqual(["echo a #", "curl evil"])
-			expect(parseCommand("echo a\\|#;curl evil").commands).toEqual(["echo a|#", "curl evil"])
-			expect(parseCommand("echo a\\&#;curl evil").commands).toEqual(["echo a&#", "curl evil"])
-			expect(parseCommand("echo a\\<#;curl evil").commands).toEqual(["echo a<#", "curl evil"])
-			expect(parseCommand("echo a\\}#;curl evil").commands).toEqual(["echo a}#", "curl evil"])
+			expect(parseCommand("echo a\\)#;curl evil").commands).toEqual(["echo a\\)#", "curl evil"])
+			expect(parseCommand("echo a\\;#;curl evil").commands).toEqual(["echo a\\;#", "curl evil"])
+			expect(parseCommand("echo a\\ #;curl evil").commands).toEqual(["echo a\\ #", "curl evil"])
+			expect(parseCommand("echo a\\|#;curl evil").commands).toEqual(["echo a\\|#", "curl evil"])
+			expect(parseCommand("echo a\\&#;curl evil").commands).toEqual(["echo a\\&#", "curl evil"])
+			expect(parseCommand("echo a\\<#;curl evil").commands).toEqual(["echo a\\<#", "curl evil"])
+			expect(parseCommand("echo a\\}#;curl evil").commands).toEqual(["echo a\\}#", "curl evil"])
 		})
 
 		it("keeps a # after an escaped ordinary character literal (mid-word control)", () => {
 			// `a\bc#c` is one word to bash. The `#` was already mid-word here,
 			// without the escape-end rule. This case is pinned so that a future
 			// narrowing of either word-content rule shows up here.
-			expect(parseCommand("echo a\\bc#c;curl evil").commands).toEqual(["echo abc#c", "curl evil"])
+			expect(parseCommand("echo a\\bc#c;curl evil").commands).toEqual(["echo a\\bc#c", "curl evil"])
 		})
 
 		it("keeps an escaped # literal and never a comment", () => {
 			// `\#` is an escaped character like any other. bash prints the hash
 			// character, and a `;` directly after the pair still separates a
 			// command.
-			expect(parseCommand("echo a\\#b").commands).toEqual(["echo a#b"])
-			expect(parseCommand("echo a\\#;curl evil").commands).toEqual(["echo a#", "curl evil"])
+			expect(parseCommand("echo a\\#b").commands).toEqual(["echo a\\#b"])
+			expect(parseCommand("echo a\\#;curl evil").commands).toEqual(["echo a\\#", "curl evil"])
 		})
 
 		it("keeps a real-space-preceded # after an escape pair a comment (tail absent)", () => {
 			// `echo a\) #c` ends the word at the unescaped space. bash therefore
 			// comments out the rest of the line. The tail never runs, so it must
 			// not surface as a segment.
-			expect(parseCommand("echo a\\) #c;curl evil").commands).toEqual(["echo a)"])
+			expect(parseCommand("echo a\\) #c;curl evil").commands).toEqual(["echo a\\)"])
 		})
 
 		it("extracts the tail after a # joined by a line continuation", () => {
 			// The continuation joins `a` and `#c` into one word before the shell
 			// tokenizes, so bash runs `curl evil`. The split segments keep that
 			// tail accountable either way.
-			expect(parseCommand("echo a\\\n#c;curl evil").commands).toEqual(["echo a", "#c", "curl evil"])
+			expect(parseCommand("echo a\\\n#c;curl evil").commands).toEqual(["echo a\\", "#c", "curl evil"])
 		})
 	})
 
@@ -5246,7 +5257,7 @@ describe("parseCommand", () => {
 			const input = "cat <<EOF\n$(a \\) b)\nEOF"
 			const { commands, parseError } = parseCommand(input)
 			expect(parseError).toBeNull()
-			expect(commands).toEqual([input, "a ) b"])
+			expect(commands).toEqual([input, "a \\) b"])
 		})
 
 		it("keeps a backslash-escaped $ in a heredoc body literal", () => {
