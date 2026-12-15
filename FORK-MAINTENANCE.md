@@ -9,11 +9,11 @@
 | 上游基线       | `Zoo-Code-Org/Zoo-Code` main `18e05e1`（v3.102.0，2026-12-15 同步）                                                                                                                                                                                                                  |
 | 个人 fork      | `https://github.com/kelsen-git/Zoo-Code`（remote 名 `origin`）                                                                                                                                                                                                                       |
 | 上游 remote 名 | `upstream`                                                                                                                                                                                                                                                                           |
-| 分支布局       | 按分类拆分（2026-12-15）：`feature/chat-user-anchor-nav`（锚点导航 2 commit）、`docs/fork-maintenance`（手册 3 commit）、`chore/fork-version-bump`（版本号）、`fix/command-parse-backslash`（反斜杠修复）；出片/装机用集成分支 `fork/integration-3.102.1`（全部合入 + 版本 3.102.1） |
+| 分支布局       | 按分类拆分（2026-12-15）：`feature/chat-user-anchor-nav`（锚点导航 2 commit）、`docs/fork-maintenance`（手册 3 commit）、`chore/fork-version-bump`（版本号）、`fix/command-parse-backslash`（反斜杠修复）；出片/装机用集成分支 `fork/integration-3.102.1`（全部合入；版本已递增至 3.102.2，含首锚修复） |
 | 本地路径       | `D:\ai_code\pi-code\Zoo-Code`                                                                                                                                                                                                                                                        |
 | 本地基线分支   | `main` 跟踪 `upstream/main`，保持干净，不混功能                                                                                                                                                                                                                                      |
-| 正式版插件     | `zoocodeorganization.zoo-code-3.102.1`（fork 集成分支构建，2026-12-15 16:18 `--force` 装成，替换了被上游发布覆盖后的官方版；extensions.json 中 `pinned: true`）；数据按扩展 ID 存放于 `%APPDATA%\Code\User\globalStorage\zoocodeorganization.zoo-code\`，跨版本保留                  |
-| 构建产物       | `pnpm vsix` → `bin\zoo-code-3.102.1.vsix`                                                                                                                                                                                                                                            |
+| 正式版插件     | `zoocodeorganization.zoo-code-3.102.2`（fork 集成分支构建，2026-12-15 17:21 `--force` 装成，含首锚修复；extensions.json 条目 `metadata.source: vsix`、**无 pinned 字段**——覆盖防护当前只靠 fork 版本号 3.102.2 高于商店版，商店若发更高版触发自动更新仍会覆盖，届时去扩展面板关自动更新）；数据按扩展 ID 存放于 `%APPDATA%\Code\User\globalStorage\zoocodeorganization.zoo-code\`，跨版本保留                  |
+| 构建产物       | `pnpm vsix` → `bin\zoo-code-3.102.2.vsix`                                                                                                                                                                                                                                            |
 
 ## 1. 需求与决策时间线（2026-12-10 起）
 
@@ -54,17 +54,18 @@
     - 验证口径更新：3.102.1 产物里 grep `maskBackslashEscapes` 无命中（上游打包/混淆变化，函数名被压掉），改验 i18n 键 `userMessageNav`（webview bundle 命中）+ `ambiguous-escape`（dist/extension.js 命中）+ package.json 版本 3.102.1 + extensions.json `pinned: true`（VSIX 手装默认钉住，理论上不再被商店自动更新覆盖；若再被覆盖先查这个标志）。
     - push 注意：pre-push 钩子禁止直推 main（上游仓库的规则，fork 也带着）→ main 纯快进用 `--no-verify` 推；github.com 间歇性断连 → 推送前用 `git ls-remote --exit-code origin HEAD` 探测、通了再推的循环脚本（`zz-scratch\push-retry*.ps1`）。
     - npm 12.2.3 的 npx 解析本地 bin 会拼错路径（报 `Cannot find module 'D:\ai_code\pi-code\lint-staged\bin\lint-staged.js'`，丢了 `Zoo-Code\node_modules` 段），导致 husky pre-commit/pre-push 钩子里的 `npx lint-staged` / `npx ...` 失败。绕过：直接 `node node_modules\lint-staged\bin\lint-staged.js` 手动跑钩子任务，再用 `--no-verify` 提交/推送（纯文档 commit 可接受；代码 commit 需先手动跑过 lint-staged）。2026-12-15 首次踩中（12-10 的提交还正常，疑为 npm 升级/环境变化引入）。
+11. 首锚修复 + 3.102.2（2026-12-15 傍晚，用户报障）：锚点导航第一个锚点落到用户第二次发送的内容、且单条消息时不出锚点。根因 = `ChatView` 用 `messages.slice(1)` 把第 0 条（初始提示词）剔出滚动列表（只渲染在顶部 TaskHeader），而锚点 memo 只认 `say∈{task,user_feedback,user_feedback_diff}`，真实首条是 `say:"text"` 永远漏掉；单条消息时锚点列表为空、整个导航 `return null`。修复 = 锚点循环前种子第一个锚点（index 0 = 滚到顶部，文本取 task），deps 加 `task`；按用户"保持现状"要求未动 `slice(1)`/TaskHeader 显示。验证：webview 测试 44/44（+2 回归：单消息→1 锚点指第一句、多消息→首锚是第一句）；tsc/eslint 0 错。提交 `545e87d`（feature）→ cherry-pick `36bfca6` + 版本 bump `1ae981f`（3.102.2）到集成分支。打包 `pnpm vsix`（webview 经 vite 新构建，vsix 内 `webview-ui/build/assets/index.js` 时间戳=构建时刻）→ 装成 3.102.2（17:21）。验证口径：3.102.2 与 3.102.1 的 webview `index.js` MD5 不同（两版间 webview 唯一改动即此修复）+ `userMessageNav` 命中 3 次 + 安装副本 index.js MD5 与 vsix 一致（`30DC1DD0…`）。**更正**：先前记录的"VSIX 手装默认 pinned: true"不准确——3.102.2 的 extensions.json 条目无 pinned 字段（只有 `metadata.source: vsix`）；覆盖防护当前靠 fork 版本号高于商店版。
 
 ## 2. 改动文件清单
 
 | 文件                                                          | 角色                                                                   |
 | ------------------------------------------------------------- | ---------------------------------------------------------------------- |
 | `webview-ui/src/components/chat/ChatUserAnchorNav.tsx`        | 新组件：圆点列 + 悬停弹层。上游不会碰这个文件，合并安全                |
-| `webview-ui/src/components/chat/ChatView.tsx`                 | 接线：锚点 memo、跳转处理、range 跟踪、Alt 键、渲染组件。合并冲突热点  |
+| `webview-ui/src/components/chat/ChatView.tsx`                 | 接线：锚点 memo（含首条消息种子锚）、跳转处理、range 跟踪、Alt 键、渲染组件。合并冲突热点  |
 | `webview-ui/src/hooks/useScrollLifecycle.ts`                  | `ScrollFollowDisengageSource` 加 `"anchor-jump"`，防自动跟随跟跳转打架 |
 | `webview-ui/src/i18n/locales/en/chat.json`、`zh-CN/chat.json` | 新 key `chat:userMessageNav`                                           |
 | `.changeset/user-message-anchor-nav.md`                       | 上游发布流程用；自维护模式下不生效，留着无害                           |
-| `src/package.json`                                            | fork 版本号（独立 commit，解冲突时单独处理；当前 3.102.1）             |
+| `src/package.json`                                            | fork 版本号（独立 commit，解冲突时单独处理；当前 3.102.2）             |
 | `src/shared/parse-command.ts`                                 | 反斜杠修复：掩码/还原转义对。**上游文件，合并冲突热点**                |
 | `src/shared/__tests__/parse-command.spec.ts`                  | 25 个上游 pin 期望改逐字反斜杠 + Windows 路径回归。上游文件，冲突热点  |
 | `webview-ui/src/utils/command-parser.ts`                      | 反斜杠修复：均匀掩码 + 无正则还原。**上游文件，合并冲突热点**          |
@@ -80,7 +81,7 @@
 - 打包 VSIX：`pnpm vsix`（约 40s，含 bundle 全链路）→ `bin\zoo-code-<版本>.vsix`。
 - **版本号纪律（用户拍板 2026-12-10）：每次内容变化（修复/功能）必须先 bump `src/package.json` 的 `version`（在上游版本基础上递增，如 3.102.0 → 3.102.1）再打包，不复用同版本号发新构建。** 同版本号会导致 `--install-extension` 静默跳过（得靠 `--force` 硬装，易误判装上了），且装的版本号无法区分内容批次。
 - 安装 VSIX 到 VS Code（会替换正式版插件，**操作前先确认**；同版本号重装必须加 `--force`，否则静默跳过）：
-  `& "D:\Programs\Microsoft VS Code\bin\code.cmd" --install-extension "D:\ai_code\pi-code\Zoo-Code\bin\zoo-code-3.102.1.vsix" --force`
+  `& "D:\Programs\Microsoft VS Code\bin\code.cmd" --install-extension "D:\ai_code\pi-code\Zoo-Code\bin\zoo-code-3.102.2.vsix" --force`
 - 类型检查：`pnpm --dir webview-ui check-types`；全量：`pnpm check-types`（push 时 pre-push 钩子会自动跑）。
 - lint：`pnpm --dir webview-ui lint`；死代码：`pnpm knip` 与 `pnpm knip:production`。
 - 提交：husky 的 pre-commit 钩子会对暂存文件自动跑 eslint + prettier，属正常输出。
@@ -105,7 +106,7 @@
 
 ## 5. 遗留与可选事项
 
-- 正式版 VSIX：已装（2026-12-15 16:18，集成分支 `fork/integration-3.102.1` 构建，`--force` 强装，extensions.json `pinned: true`）。回滚路径：重装官方 3.102.0 VSIX（任务历史不丢，globalStorage 按扩展 ID 存放）。**风险未除根**：上游每次发布若再触发覆盖，先查 pinned 标志；仍被覆盖则需在扩展面板手动关掉该扩展的自动更新。
+- 正式版 VSIX：已装 3.102.2（2026-12-15 17:21，集成分支 `fork/integration-3.102.1` 构建，`--force` 强装，含首锚修复）。extensions.json 条目 `metadata.source: vsix`、**无 pinned 字段**（先前"pinned: true"记录不准确）。回滚路径：重装官方最新 VSIX（任务历史不丢，globalStorage 按扩展 ID 存放）。**风险未除根**：覆盖防护当前只靠 fork 版本号（3.102.2）高于商店版；上游若发更高版触发自动更新仍会覆盖，届时需在扩展面板手动关掉该扩展的自动更新（或研究正确的 pin 方式）。
 - 全局 git 配置 `http.sslverify false`（`C:\Users\yuyue\.gitconfig`）：push 时 GCM 报 TLS 警告。若非公司代理故意关闭，建议 `git config --global --unset http.sslverify` 恢复校验。待拍板。
 - 铺上游 PR 的草稿在仓库外：`D:\ai_code\pi-code\upstream-issue.md`、`upstream-pr.md`（STE 英文）。哪天想走上游直接取用。
 - 若未来 `ChatView.tsx` 合并冲突变频繁：把接线抽成独立 hook 文件（如 `useUserAnchorNav.ts`），ChatView 缩到约 15 行 diff，冲突面更小。重构需重新冒烟。
