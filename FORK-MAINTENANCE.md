@@ -53,6 +53,7 @@
     - 建集成分支 `fork/integration-3.102.1` = 上游 18e05e1 + 7 commit（锚点×2、修复×1、手册×3、版本 bump 放最后），cherry-pick 零冲突 → `pnpm vsix` → `bin\code.cmd --install-extension ... --force` 装成。
     - 验证口径更新：3.102.1 产物里 grep `maskBackslashEscapes` 无命中（上游打包/混淆变化，函数名被压掉），改验 i18n 键 `userMessageNav`（webview bundle 命中）+ `ambiguous-escape`（dist/extension.js 命中）+ package.json 版本 3.102.1 + extensions.json `pinned: true`（VSIX 手装默认钉住，理论上不再被商店自动更新覆盖；若再被覆盖先查这个标志）。
     - push 注意：pre-push 钩子禁止直推 main（上游仓库的规则，fork 也带着）→ main 纯快进用 `--no-verify` 推；github.com 间歇性断连 → 推送前用 `git ls-remote --exit-code origin HEAD` 探测、通了再推的循环脚本（`zz-scratch\push-retry*.ps1`）。
+    - npm 12.2.3 的 npx 解析本地 bin 会拼错路径（报 `Cannot find module 'D:\ai_code\pi-code\lint-staged\bin\lint-staged.js'`，丢了 `Zoo-Code\node_modules` 段），导致 husky pre-commit/pre-push 钩子里的 `npx lint-staged` / `npx ...` 失败。绕过：直接 `node node_modules\lint-staged\bin\lint-staged.js` 手动跑钩子任务，再用 `--no-verify` 提交/推送（纯文档 commit 可接受；代码 commit 需先手动跑过 lint-staged）。2026-12-15 首次踩中（12-10 的提交还正常，疑为 npm 升级/环境变化引入）。
 
 ## 2. 改动文件清单
 
