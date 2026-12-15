@@ -432,6 +432,45 @@ const renderChatView = (props: Partial<ChatViewProps> = {}) => {
 	return renderWithExtensionState(<ChatView {...defaultProps} {...props} />)
 }
 
+describe("ChatView - user anchor navigation", () => {
+	beforeEach(() => vi.clearAllMocks())
+
+	it("shows the anchor nav with a single dot once the first message is sent", async () => {
+		renderChatView()
+
+		mockPostMessage({
+			clineMessages: [{ type: "say", say: "text", ts: 1, text: "First message" }],
+		})
+
+		await waitFor(() => {
+			const nav = screen.getByTestId("chat-user-anchor-nav")
+			const dots = Array.from(nav.querySelectorAll("button"))
+			expect(dots).toHaveLength(1)
+			expect(dots[0]?.getAttribute("aria-label")).toBe("First message")
+		})
+	})
+
+	it("seeds the first anchor with the initial message, not the follow-up", async () => {
+		renderChatView()
+
+		mockPostMessage({
+			clineMessages: [
+				{ type: "say", say: "text", ts: 1, text: "First message" },
+				{ type: "say", say: "text", ts: 2, text: "Assistant reply" },
+				{ type: "say", say: "user_feedback", ts: 3, text: "Second message" },
+			],
+		})
+
+		await waitFor(() => {
+			const nav = screen.getByTestId("chat-user-anchor-nav")
+			const dots = Array.from(nav.querySelectorAll("button"))
+			expect(dots).toHaveLength(2)
+			expect(dots[0]?.getAttribute("aria-label")).toBe("First message")
+			expect(dots[1]?.getAttribute("aria-label")).toBe("Second message")
+		})
+	})
+})
+
 describe("ChatView - Tool Batching Tests", () => {
 	beforeEach(() => vi.clearAllMocks())
 

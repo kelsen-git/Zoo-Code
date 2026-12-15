@@ -1446,6 +1446,14 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	// powering the left-side dot navigation for jumping between conversation turns.
 	const userAnchors = useMemo(() => {
 		const result: { index: number; ts: number; text: string }[] = []
+		// The initial task prompt is messages[0]. It is rendered in the fixed
+		// TaskHeader above the scroll list and excluded from groupedMessages by
+		// `messages.slice(1)`, so seed it as the first anchor: the dot navigation
+		// appears as soon as the first message is sent, and the first dot jumps
+		// back to the top of the conversation.
+		if (task?.type === "say" && task.text?.trim()) {
+			result.push({ index: 0, ts: task.ts, text: task.text.trim().replace(/\s+/g, " ") })
+		}
 		for (let index = 0; index < groupedMessages.length; index++) {
 			const message = groupedMessages[index]
 			if (message.type !== "say") continue
@@ -1456,7 +1464,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			result.push({ index, ts: message.ts, text: text.replace(/\s+/g, " ") })
 		}
 		return result
-	}, [groupedMessages])
+	}, [groupedMessages, task])
 
 	const [activeAnchor, setActiveAnchor] = useState(0)
 	// Guards against stale delayed scroll passes when the user clicks faster
